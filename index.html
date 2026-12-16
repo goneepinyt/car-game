@@ -704,4 +704,296 @@ document.addEventListener('keydown',e=>{
   $('hint').innerHTML+=' · <b>F</b> on foot / enter car · <b>MY GARAGE</b> for your home base';
 })();
 
+  // ===== MAX EXPANSION: controller, enhanced phone, traffic signals, meet and interaction =====
+  (()=>{
+    const style=document.createElement('style');
+    style.textContent=`
+      #controllerHud{position:fixed;left:12px;bottom:12px;z-index:7;background:#101820e8;border:1px solid #65717d;border-radius:9px;padding:8px 11px;color:#dbe7ef;font:700 11px system-ui;pointer-events:none}
+      #controllerHud b{color:#8be0a3}
+      #phoneApps button{min-height:43px}
+      .lifePanel button{cursor:pointer}
+      #gpsbox{max-width:220px}
+    `;
+    document.head.append(style);
+
+    const ch=document.createElement('div');
+    ch.id='controllerHud';
+    ch.innerHTML='CONTROLLER · <b>SEARCHING</b>';
+    document.body.append(ch);
+
+    let lastPadGear=0,lastPadPhone=0,lastPadMap=0,lastPadInteract=0,lastPadCam=0;
+    const edge=(v,last)=>v&&!last;
+
+    function pollPad(){
+      const pads=navigator.getGamepads?navigator.getGamepads():[];
+      const p=[...pads].find(x=>x&&x.connected);
+
+      if(p){
+        ch.innerHTML='CONTROLLER · <b>CONNECTED</b> · LS steer / RT gas / LT brake · LB/RB gear';
+
+        const ax=p.axes||[],bt=p.buttons||[];
+        const pressed=i=>!!(bt[i]&&(bt[i].pressed||bt[i].value>.55));
+        const val=i=>bt[i]?bt[i].value||0:0;
+
+        if(!WORLD.playerOut){
+          k.KeyW=val(7)>.08||pressed(7);
+          k.KeyS=val(6)>.08||pressed(6);
+          k.KeyA=(ax[0]||0)<-.14;
+          k.KeyD=(ax[0]||0)>.14;
+          k.Space=pressed(0)||pressed(1);
+        }else{
+          k.KeyW=(ax[1]||0)<-.18;
+          k.KeyS=(ax[1]||0)>.18;
+          k.KeyA=(ax[0]||0)<-.18;
+          k.KeyD=(ax[0]||0)>.18;
+        }
+
+        const rb=pressed(5),lb=pressed(4);
+
+        if(edge(rb,lastPadGear===1)){
+          const i=ORD.indexOf(P.sel);
+          setSel(ORD[Math.min(4,i+1)]);
+        }
+
+        if(edge(lb,lastPadGear===-1)){
+          const i=ORD.indexOf(P.sel);
+          setSel(ORD[Math.max(0,i-1)]);
+        }
+
+        lastPadGear=rb?1:lb?-1:0;
+
+        const ph=pressed(2),mp=pressed(3);
+        const inter=pressed(0),cam=pressed(9);
+
+        if(edge(ph,lastPadPhone))$('phoneButton')?.click();
+        if(edge(mp,lastPadMap))$('mapBtn')?.click();
+
+        if(edge(inter,lastPadInteract)&&WORLD.playerOut){
+          const d=Math.hypot(P.x-640,P.z+523);
+          if(d<20)openShopMenu();
+          else if(Math.hypot(P.x+18,P.z-8)<14){
+            document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE'}));
+          }
+        }
+
+        if(edge(cam,lastPadCam))S.cam=(S.cam+1)%3;
+
+        lastPadPhone=ph;
+        lastPadMap=mp;
+        lastPadInteract=inter;
+        lastPadCam=cam;
+      }else{
+        ch.innerHTML='CONTROLLER · <b>NOT CONNECTED</b> · Keyboard: WASD / P / M / F';
+        lastPadGear=lastPadPhone=lastPadMap=lastPadInteract=lastPadCam=0;
+      }
+
+      requestAnimationFrame(pollPad);
+    }
+
+    pollPad();
+
+    addEventListener('gamepadconnected',()=>{
+      sayLife('Controller connected. Triggers drive; bumpers shift PRND.');
+    });
+
+    addEventListener('gamepaddisconnected',()=>{
+      sayLife('Controller disconnected.');
+    });
+
+    // Expanded phone apps
+    function refreshPhoneApps(){
+      const apps=$('phoneApps');
+      if(!apps)return;
+
+      apps.innerHTML=`
+        <button data-app="gps">🧭 GPS / DESTINATIONS</button>
+        <button data-app="meet">🏁 CAR MEET & PEOPLE</button>
+        <button data-app="car">🎨 CUSTOMIZE VEHICLE</button>
+        <button data-app="food">🥪 MARKET FOOD</button>
+        <button data-app="stats">🚘 DRIVER PROFILE</button>
+        <button data-app="help">🎮 CONTROLS</button>
+      `;
+
+      apps.querySelectorAll('[data-app]').forEach(b=>b.onclick=()=>{
+        const a=b.dataset.app;
+
+        if(a==='food'){
+          openShopMenu();
+          return;
+        }
+
+        if(a==='help'){
+          const p=$('lifePanel');
+          p.innerHTML=`
+            <h2>DRIVING CONTROLS</h2>
+            <p><b>Keyboard:</b> W/S accelerate and brake · A/D steer · Space handbrake · Q/E shift · P phone · M map · F exit/enter · C camera.</p>
+            <p><b>Controller:</b> RT accelerate · LT brake · left stick steer/walk · LB/RB shift · X phone · Y map · A interact · Start camera.</p>
+            <button id="lifeClose">CLOSE</button>
+          `;
+          p.style.display='block';
+          $('lifeClose').onclick=()=>p.style.display='none';
+          return;
+        }
+
+        if(a==='gps'){
+          const p=$('lifePanel');
+          p.innerHTML='<h2>GPS NAVIGATION</h2><p>Select a destination. The route distance updates while you drive.</p>'+
+            destinations.map((d,i)=>'<button data-dest="'+i+'">'+d.name+'</button>').join('')+
+            '<button id="lifeClose">CLOSE</button>';
+
+          p.style.display='block';
+
+          p.querySelectorAll('[data-dest]').forEach(x=>x.onclick=()=>{
+            LIFE.target=destinations[+x.dataset.dest];
+            $('gpsbox').innerHTML='GPS · '+LIFE.target.name+'<br><small>Route active</small>';
+            sayLife('Navigation started: '+LIFE.target.name);
+            p.style.display='none';
+          });
+
+          $('lifeClose').onclick=()=>p.style.display='none';
+          return;
+        }
+
+        const p=$('lifePanel');
+        p.innerHTML='<h2>'+({
+          meet:'DOWNTOWN CAR MEET',
+          car:'VEHICLE CUSTOMIZATION',
+          stats:'DRIVER PROFILE'
+        }[a]||'DRIVER PHONE')+'</h2><p>Use the phone apps to navigate, meet drivers, customize your ride and check your vehicle status.</p><button id="lifeClose">CLOSE</button>';
+
+        p.style.display='block';
+        $('lifeClose').onclick=()=>p.style.display='none';
+      });
+    }
+
+    $('phoneButton').onclick=()=>{
+      if(!$('phone').classList.contains('open')){
+        LIFE.phone=true;
+        $('phone').classList.add('open');
+        refreshPhoneApps();
+      }else{
+        LIFE.phone=false;
+        $('phone').classList.remove('open');
+      }
+    };
+
+    // Visible traffic lights at the downtown junction
+    const signalPosts=[];
+    const poleMat=new THREE.MeshStandardMaterial({
+      color:0x252a30,
+      metalness:.55,
+      roughness:.4
+    });
+
+    const lampMats=[0,1,2].map((_,i)=>
+      new THREE.MeshStandardMaterial({
+        color:[0x661414,0x665018,0x145c2a][i],
+        emissive:[0x220000,0x221600,0x00220b][i],
+        emissiveIntensity:.35
+      })
+    );
+
+    for(const side of [-1,1]){
+      const g=new THREE.Group();
+      g.position.set(side*13,0,-12);
+      sc.add(g);
+
+      const pole=new THREE.Mesh(
+        new THREE.CylinderGeometry(.12,.16,6,10),
+        poleMat
+      );
+      pole.position.y=3;
+      g.add(pole);
+
+      box(g,4,.14,.14,side*-1.5,5.8,0,poleMat);
+      box(g,.65,1.8,.48,side*-3.1,5.0,0,poleMat);
+
+      for(let i=0;i<3;i++){
+        const lamp=new THREE.Mesh(
+          new THREE.SphereGeometry(.2,14,10),
+          lampMats[i]
+        );
+        lamp.position.set(side*-3.1,5.55-i*.55,.27);
+        g.add(lamp);
+      }
+
+      signalPosts.push({lamps:g.children.slice(-3)});
+    }
+
+    function signalCycle(){
+      const phase=clock%20;
+      const idx=phase<10?2:phase<12?1:0;
+
+      for(const post of signalPosts){
+        post.lamps.forEach((l,i)=>{
+          l.material.emissiveIntensity=i===idx?2.4:.08;
+          l.material.color.set(
+            i===idx
+              ?[0xff3030,0xffc32e,0x35ee70][i]
+              :[0x661414,0x665018,0x145c2a][i]
+          );
+        });
+      }
+
+      requestAnimationFrame(signalCycle);
+    }
+
+    signalCycle();
+
+    // More guests at the downtown car meet
+    for(let i=0;i<7;i++){
+      const a=i/7*Math.PI*2;
+      const rad=13;
+
+      LIFE.walkers.push(
+        makeWalker(
+          -18+Math.cos(a)*rad,
+          8+Math.sin(a)*rad,
+          [0x9c4938,0x3b668f,0x4d7650,0x805a9b][i%4]
+        )
+      );
+    }
+
+    // Car meet display area
+    const meetPad=new THREE.Mesh(
+      new THREE.CircleGeometry(18,48),
+      new THREE.MeshStandardMaterial({color:0x22272c,roughness:.95})
+    );
+
+    meetPad.rotation.x=-Math.PI/2;
+    meetPad.position.set(-18,.025,8);
+    sc.add(meetPad);
+
+    for(let i=0;i<3;i++){
+      const showCar=mk(
+        [0x193c79,0x9b2228,0xd0d0c8][i],
+        null,
+        (i+1)%CARS.length
+      );
+
+      showCar.position.set(-18+(i-1)*8,.02,18);
+      showCar.rotation.y=Math.PI;
+      showCar.scale.setScalar(.82);
+      sc.add(showCar);
+    }
+
+    // Nearby interaction prompts
+    const priorUpdateLife=updateLife;
+
+    updateLife=function(dt){
+      priorUpdateLife(dt);
+
+      if(WORLD.playerOut){
+        const dm=Math.hypot(P.x-640,P.z+523);
+        const dc=Math.hypot(P.x+18,P.z-8);
+
+        if(dm<18){
+          $('hint').textContent='Press E / controller A to talk to the clerk and buy food';
+        }else if(dc<14){
+          $('hint').textContent='Press E / controller A to talk with the car-meet organizer';
+        }
+      }
+    };
+  })();
+
 </script></body></html>
